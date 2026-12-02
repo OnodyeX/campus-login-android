@@ -40,6 +40,8 @@ public class MainActivity extends Activity {
     private EditText passwordView;
     private Spinner suffixView;
     private CheckBox rememberView;
+    private CheckBox autoLoginView;
+    private CheckBox autoFinishView;
     private TextView statusView;
     private TextView logView;
     private Button loginBtn;
@@ -47,6 +49,7 @@ public class MainActivity extends Activity {
     private Button refreshBtn;
 
     private boolean busy;
+    private boolean autoMode;
 
     private final Runnable pollTask = new Runnable() {
         @Override
@@ -66,6 +69,8 @@ public class MainActivity extends Activity {
         passwordView = findViewById(R.id.password);
         suffixView = findViewById(R.id.suffix);
         rememberView = findViewById(R.id.remember);
+        autoLoginView = findViewById(R.id.autoLogin);
+        autoFinishView = findViewById(R.id.autoFinish);
         statusView = findViewById(R.id.statusText);
         logView = findViewById(R.id.logText);
         loginBtn = findViewById(R.id.loginBtn);
@@ -103,8 +108,32 @@ public class MainActivity extends Activity {
                 saveFields();
             }
         });
+        android.widget.CompoundButton.OnCheckedChangeListener autoListener =
+                new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                        store.setAutoOptions(autoLoginView.isChecked(), autoFinishView.isChecked());
+                    }
+                };
+        autoLoginView.setOnCheckedChangeListener(autoListener);
+        autoFinishView.setOnCheckedChangeListener(autoListener);
 
         log("就绪。密码用 Android Keystore 加密保存在本机。");
+
+        // 从桌面图标打开、并且勾了"自动登录"时，直接尝试登录并在成功后退出
+        autoMode = getIntent().getBooleanExtra("auto", false) || store.getAutoLogin();
+        if (autoMode && store.getAutoLogin()) {
+            String account = store.getAccount();
+            String password = store.getPassword();
+            if (!account.isEmpty() && !password.isEmpty()) {
+                main.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        doLogin();
+                    }
+                }, 400);
+            }
+        }
     }
 
     @Override
@@ -169,6 +198,8 @@ public class MainActivity extends Activity {
         }
         suffixView.setSelection(index);
         rememberView.setChecked(store.getRemember());
+        autoLoginView.setChecked(store.getAutoLogin());
+        autoFinishView.setChecked(store.getAutoFinish());
         if (store.getRemember()) {
             passwordView.setText(store.getPassword());
         }
@@ -185,6 +216,20 @@ public class MainActivity extends Activity {
             return account;
         }
         return account + suffixValue();
+    }
+
+    /** 自动模式下，登录成功后关掉窗口，不在后台常驻。 */
+    private void maybeAutoFinish() {
+        if (!autoMode || !store.getAutoFinish()) {
+            return;
+        }
+        Toast.makeText(this, "已登录，自动退出", Toast.LENGTH_SHORT).show();
+        main.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                finish();
+            }
+        }, 900);
     }
 
     // ---------------- 刷新状态 ----------------
@@ -258,6 +303,7 @@ public class MainActivity extends Activity {
                                 public void run() {
                                     setBusy(false);
                                     log("当前已经在线");
+                                    maybeAutoFinish();
                                 }
                             });
                             refresh(true);
@@ -326,6 +372,7 @@ public class MainActivity extends Activity {
                             if (result.ok) {
                                 setStatus("● " + result.message, COLOR_OK);
                                 log(result.message);
+                                maybeAutoFinish();
                             } else {
                                 setStatus("● 登录失败", COLOR_BAD);
                                 log("登录失败：" + result.message);

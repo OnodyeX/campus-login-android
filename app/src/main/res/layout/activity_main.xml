@@ -83,6 +83,21 @@
             android:text="记住密码（本机 Keystore 加密）"
             android:textSize="13sp" />
 
+        <CheckBox
+            android:id="@+id/autoLogin"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="打开 App 自动登录"
+            android:textSize="13sp" />
+
+        <CheckBox
+            android:id="@+id/autoFinish"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="登录成功后自动退出"
+            android:textSize="13sp" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

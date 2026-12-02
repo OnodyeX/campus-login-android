@@ -41,6 +41,21 @@ public final class Store {
         return prefs.getBoolean("remember", true);
     }
 
+    public boolean getAutoLogin() {
+        return prefs.getBoolean("auto_login", true);
+    }
+
+    public boolean getAutoFinish() {
+        return prefs.getBoolean("auto_finish", true);
+    }
+
+    public void setAutoOptions(boolean autoLogin, boolean autoFinish) {
+        prefs.edit()
+                .putBoolean("auto_login", autoLogin)
+                .putBoolean("auto_finish", autoFinish)
+                .apply();
+    }
+
     public String getPortal() {
         String s = prefs.getString("portal", "");
         return s.isEmpty() ? Portal.DEFAULT_IP : s;
