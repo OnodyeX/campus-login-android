@@ -29,6 +29,15 @@
             android:textColor="#888888" />
 
         <TextView
+            android:id="@+id/netText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="网络：检测中…"
+            android:textSize="12sp"
+            android:textColor="#888888" />
+
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
@@ -157,7 +166,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="提示：需要先连上校园 Wi-Fi；改 MAC 功能手机系统不开放，故未提供。"
+            android:text="提示：认证请求会强制绑定 Wi-Fi 发送，所以流量同时开着也能登录；但必须先连着校园 Wi-Fi。改 MAC 手机系统不开放，故未提供。"
             android:textSize="11sp"
             android:textColor="#999999" />
     </LinearLayout>

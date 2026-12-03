@@ -3,6 +3,7 @@ package com.onodyex.campuslogin;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.net.Network;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -43,6 +44,7 @@ public class MainActivity extends Activity {
     private CheckBox autoLoginView;
     private CheckBox autoFinishView;
     private TextView statusView;
+    private TextView netView;
     private TextView logView;
     private Button loginBtn;
     private Button logoutBtn;
@@ -72,6 +74,7 @@ public class MainActivity extends Activity {
         autoLoginView = findViewById(R.id.autoLogin);
         autoFinishView = findViewById(R.id.autoFinish);
         statusView = findViewById(R.id.statusText);
+        netView = findViewById(R.id.netText);
         logView = findViewById(R.id.logText);
         loginBtn = findViewById(R.id.loginBtn);
         logoutBtn = findViewById(R.id.logoutBtn);
@@ -156,11 +159,34 @@ public class MainActivity extends Activity {
 
     // ---------------- 界面辅助 ----------------
 
-    private void setBusy(boolean value) {
+    private void setBusy(final boolean value) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyBusy(value);
+        } else {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    applyBusy(value);
+                }
+            });
+        }
+    }
+
+    private void applyBusy(boolean value) {
         busy = value;
         loginBtn.setEnabled(!value);
         logoutBtn.setEnabled(!value);
         refreshBtn.setEnabled(!value);
+    }
+
+    private void showNetwork(final Net.State state) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                netView.setText("网络：" + state.label());
+                netView.setTextColor(state.wifi != null ? COLOR_IDLE : COLOR_BAD);
+            }
+        });
     }
 
     private void setStatus(final String text, final int color) {
@@ -173,7 +199,20 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void log(String message) {
+    private void log(final String message) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            appendLog(message);
+        } else {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    appendLog(message);
+                }
+            });
+        }
+    }
+
+    private void appendLog(String message) {
         String line = timeFormat.format(new Date()) + "  " + message + "\n";
         logView.append(line);
     }
@@ -245,8 +284,25 @@ public class MainActivity extends Activity {
         pool.execute(new Runnable() {
             @Override
             public void run() {
+                final Net.State net = Net.inspect(MainActivity.this);
+                showNetwork(net);
+                if (net.wifi == null) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            statusView.setText(net.wifiLinked
+                                    ? "○ Wi-Fi 还没拿到地址…"
+                                    : "○ 没有连 Wi-Fi（认证请求发不出去）");
+                            statusView.setTextColor(COLOR_IDLE);
+                            if (!silent) {
+                                log("状态查询跳过：没有可用的 Wi-Fi");
+                            }
+                        }
+                    });
+                    return;
+                }
                 try {
-                    final JSONObject info = Portal.status(ip);
+                    final JSONObject info = queryStatus(net.wifi, ip);
                     final boolean online = Portal.isOnline(info);
                     final String text = Portal.statusText(info);
                     runOnUiThread(new Runnable() {
@@ -292,8 +348,16 @@ public class MainActivity extends Activity {
         pool.execute(new Runnable() {
             @Override
             public void run() {
+                // 刚打开 Wi-Fi 时地址可能还没下来，自动模式下多等一会儿
+                final Network wifi = Net.waitForWifi(MainActivity.this, autoMode ? 6000 : 2500);
+                final Net.State net = Net.inspect(MainActivity.this);
+                showNetwork(net);
+                if (wifi == null) {
+                    reportNoWifi(net);
+                    return;
+                }
                 try {
-                    JSONObject info = Portal.status(ip);
+                    JSONObject info = queryStatus(wifi, ip);
                     if (Portal.isOnline(info)) {
                         String current = Portal.accountOf(info);
                         String shortName = account.split("@")[0];
@@ -340,8 +404,8 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             setBusy(false);
-                            setStatus("● 无法连接认证服务器", COLOR_BAD);
-                            log("登录失败：" + e.getMessage());
+                            setStatus("● 连不上认证服务器", COLOR_BAD);
+                            log("登录失败：" + e.getMessage() + " " + connectHint(net, ip));
                         }
                     });
                 }
@@ -355,39 +419,50 @@ public class MainActivity extends Activity {
         pool.execute(new Runnable() {
             @Override
             public void run() {
+                final Network wifi = Net.waitForWifi(MainActivity.this, 3000);
+                final Net.State net = Net.inspect(MainActivity.this);
+                showNetwork(net);
+                if (wifi == null) {
+                    reportNoWifi(net);
+                    return;
+                }
                 try {
                     if (switchFirst) {
                         try {
-                            Portal.logout(ip);
+                            Portal.logout(wifi, ip);
                             Thread.sleep(800);
                         } catch (Exception ignored) {
                         }
                     }
-                    JSONObject resp = Portal.login(ip, account, password);
+                    JSONObject resp = Portal.login(wifi, ip, account, password);
                     final Portal.Result result = Portal.loginMessage(resp);
+                    if (result.ok) {
+                        // 登录通了，催一下系统：这个 Wi-Fi 现在能上网了，尽快把默认网络切回来
+                        Net.hintRevalidate(MainActivity.this, wifi);
+                    }
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             setBusy(false);
                             if (result.ok) {
                                 setStatus("● " + result.message, COLOR_OK);
-                                log(result.message);
+                                log(result.message + (net.needsWifiBinding() ? "（流量也开着，已绑定 Wi-Fi 发送）" : ""));
                                 maybeAutoFinish();
                             } else {
                                 setStatus("● 登录失败", COLOR_BAD);
                                 log("登录失败：" + result.message);
                                 Toast.makeText(MainActivity.this, result.message, Toast.LENGTH_LONG).show();
                             }
+                            refresh(true);
                         }
                     });
-                    refresh(true);
                 } catch (final Exception e) {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             setBusy(false);
                             setStatus("● 登录失败", COLOR_BAD);
-                            log("登录失败：" + e.getMessage());
+                            log("登录失败：" + e.getMessage() + " " + connectHint(net, ip));
                         }
                     });
                 }
@@ -420,8 +495,13 @@ public class MainActivity extends Activity {
         pool.execute(new Runnable() {
             @Override
             public void run() {
+                final Network wifi = Net.waitForWifi(MainActivity.this, 3000);
+                if (wifi == null) {
+                    reportNoWifi(Net.inspect(MainActivity.this));
+                    return;
+                }
                 try {
-                    JSONObject resp = Portal.logout(ip);
+                    JSONObject resp = Portal.logout(wifi, ip);
                     final boolean ok = Portal.isOnline(resp);
                     runOnUiThread(new Runnable() {
                         @Override
@@ -442,5 +522,47 @@ public class MainActivity extends Activity {
                 refresh(true);
             }
         });
+    }
+
+    // ---------------- 网络提示 ----------------
+
+    /**
+     * 查状态。连 Wi-Fi 的瞬间第一次请求可能失败（地址刚下发/网关 ARP 还没通），
+     * 隔 600ms 再试一次，省得刚打开 App 就报「连不上」。
+     * 只能在后台线程调用。
+     */
+    private static JSONObject queryStatus(Network wifi, String ip) throws Exception {
+        try {
+            return Portal.status(wifi, ip);
+        } catch (java.io.IOException first) {
+            Thread.sleep(600);
+            return Portal.status(wifi, ip);
+        }
+    }
+
+    /** 没有可用 Wi-Fi：说明白为什么登录不了，别让人以为是密码问题。 */
+    private void reportNoWifi(final Net.State net) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                setBusy(false);
+                setStatus("● 未连接 Wi-Fi", COLOR_BAD);
+                String msg = net.wifiLinked
+                        ? "Wi-Fi 已连上但还没拿到地址，等两秒再点一次"
+                        : "没有连上 Wi-Fi，认证请求发不出去（现在走的是流量）。请先连上校园 Wi-Fi 再试。";
+                log(msg);
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private String connectHint(Net.State net, String ip) {
+        if (net == null) {
+            return "";
+        }
+        if (!net.wifiLinked) {
+            return "（没有连 Wi-Fi，开流量也连不到校园网关）";
+        }
+        return "（确认连的是校园 Wi-Fi，并且浏览器能打开 http://" + ip + "/a79.htm）";
     }
 }

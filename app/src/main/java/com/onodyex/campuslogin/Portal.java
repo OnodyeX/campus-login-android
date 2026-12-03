@@ -1,5 +1,7 @@
 package com.onodyex.campuslogin;
 
+import android.net.Network;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -9,6 +11,7 @@ import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLConnection;
 import java.net.URLEncoder;
 import java.util.Locale;
 import java.util.Random;
@@ -16,6 +19,9 @@ import java.util.Random;
 /**
  * Dr.COM ePortal 的本地认证接口：chkstatus / login / logout。
  * 参数顺序和门户 JS 一致（callback 必须第一）。
+ *
+ * 所有请求都传入一个 {@link Network}（通常是 Wi-Fi），这样即使系统默认网络是移动数据，
+ * 请求也会从 Wi-Fi 网卡发出去，能到内网网关。
  */
 public final class Portal {
 
@@ -35,8 +41,20 @@ public final class Portal {
         }
     }
 
-    private static String request(String url, String query) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url + "?" + query).openConnection();
+    /**
+     * 把连接绑定到指定网络（传 null 则用系统默认网络）。
+     * 这是解决「流量抢走默认路由，内网网关连不上」的关键。
+     */
+    private static HttpURLConnection open(Network network, String url) throws IOException {
+        URL target = new URL(url);
+        URLConnection raw = network == null
+                ? target.openConnection()
+                : network.openConnection(target);
+        return (HttpURLConnection) raw;
+    }
+
+    private static String request(Network network, String url, String query) throws IOException {
+        HttpURLConnection conn = open(network, url + "?" + query);
         conn.setRequestProperty("User-Agent", UA);
         conn.setRequestProperty("Accept", "*/*");
         conn.setConnectTimeout(6000);
@@ -73,12 +91,12 @@ public final class Portal {
         return String.valueOf(500 + new Random().nextInt(9500));
     }
 
-    public static JSONObject status(String ip) throws IOException, JSONException {
+    public static JSONObject status(Network network, String ip) throws IOException, JSONException {
         String q = "callback=dr1003&jsVersion=4.1.3&lang=zh&v=" + rand();
-        return parse(request("http://" + ip + "/drcom/chkstatus", q));
+        return parse(request(network, "http://" + ip + "/drcom/chkstatus", q));
     }
 
-    public static JSONObject login(String ip, String account, String password)
+    public static JSONObject login(Network network, String ip, String account, String password)
             throws IOException, JSONException {
         StringBuilder sb = new StringBuilder();
         sb.append("callback=dr1003");
@@ -88,12 +106,12 @@ public final class Portal {
         sb.append("&R1=&R2=&R3=&R6=0&para=00&v6ip=");
         sb.append("&terminal_type=1");
         sb.append("&jsVersion=4.1.3&lang=zh&v=").append(rand());
-        return parse(request("http://" + ip + "/drcom/login", sb.toString()));
+        return parse(request(network, "http://" + ip + "/drcom/login", sb.toString()));
     }
 
-    public static JSONObject logout(String ip) throws IOException, JSONException {
+    public static JSONObject logout(Network network, String ip) throws IOException, JSONException {
         String q = "callback=dr1003&jsVersion=4.1.3&lang=zh&v=" + rand();
-        return parse(request("http://" + ip + "/drcom/logout", q));
+        return parse(request(network, "http://" + ip + "/drcom/logout", q));
     }
 
     public static boolean isOnline(JSONObject o) {
